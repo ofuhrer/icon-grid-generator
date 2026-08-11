@@ -145,6 +145,7 @@ class TorusGridSpec:
     ny: int
     edge_length: float
     name: str = ""
+    icon_periodicity: bool = False
 
     periodic: bool = field(default=True, init=False, repr=False)
 
@@ -153,6 +154,11 @@ class TorusGridSpec:
             raise ValueError("torus nx must be an integer greater than or equal to 3")
         if not isinstance(self.ny, int) or isinstance(self.ny, bool) or self.ny < 3:
             raise ValueError("torus ny must be an integer greater than or equal to 3")
+        if self.icon_periodicity and self.ny % 2 != 0:
+            raise ValueError(
+                "icon_periodicity requires an even ny: the y identification shifts by "
+                "ny / 2 columns, which must be a whole number of columns"
+            )
         edge_length = _finite_float_option("edge_length", self.edge_length)
         if edge_length <= 0.0:
             raise ValueError("edge_length must be positive")
