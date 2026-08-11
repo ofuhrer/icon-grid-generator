@@ -340,3 +340,39 @@ def test_representative_generation_modes_export_valid_netcdf(case, tmp_path):
 
     with netcdf4.Dataset(path) as dataset:
         assert_netcdf_grid_contract(dataset, grid)
+
+
+def _decoupled_minimum_image(delta: np.ndarray, period: float) -> np.ndarray:
+    """Per-axis minimum image, the convention ICON and icon4py use on a plane torus."""
+    return delta - period * np.rint(delta / period)
+
+
+@pytest.mark.parametrize("ny", [4, 12])
+def test_icon_periodicity_torus_is_consistent_under_decoupled_minimum_image(ny):
+    spec = TorusGridSpec(nx=10, ny=ny, edge_length=100.0, icon_periodicity=True)
+    grid = generate_grid(spec)
+
+    vertices = grid.vertices
+    length, height = spec.domain_length, spec.domain_height
+
+    # the shear is carried by the vertex identification, so every coordinate fits one period
+    assert vertices[:, 0].min() == 0.0
+    assert vertices[:, 1].min() == 0.0
+    assert vertices[:, 0].max() < length
+    assert vertices[:, 1].max() < height
+
+    # and every edge reconstructs to the right length without the coupled lattice delta
+    edges = grid.edges
+    dx = _decoupled_minimum_image(vertices[edges[:, 1], 0] - vertices[edges[:, 0], 0], length)
+    dy = _decoupled_minimum_image(vertices[edges[:, 1], 1] - vertices[edges[:, 0], 1], height)
+    assert np.allclose(np.hypot(dx, dy), 100.0)
+
+
+def test_icon_periodicity_preserves_extents_and_rejects_odd_ny():
+    plain = TorusGridSpec(nx=10, ny=12, edge_length=100.0)
+    icon = TorusGridSpec(nx=10, ny=12, edge_length=100.0, icon_periodicity=True)
+    assert (icon.domain_length, icon.domain_height) == (plain.domain_length, plain.domain_height)
+    assert generate_grid(icon).dims == generate_grid(plain).dims
+
+    with pytest.raises(ValueError, match="even ny"):
+        TorusGridSpec(nx=10, ny=7, edge_length=100.0, icon_periodicity=True)

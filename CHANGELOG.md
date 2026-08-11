@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add `TorusGridSpec(icon_periodicity=True)`, which carries the y shear in the
+  vertex identification rather than in the metric, so torus coordinates fit a
+  single period and reconstruct correctly under the per-axis minimum image that
+  ICON and icon4py apply. Requires an even `ny`; the default is unchanged.
+
 ## 0.6.2 - 2026-08-09
 
 - Make accelerated spring reductions deterministic across Numba thread counts

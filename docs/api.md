@@ -124,6 +124,11 @@ work rather than materializing the complete schema first.
 - `LimitedAreaGridSpec(parent=..., region=..., boundary_depth=...)` extracts a
   compact regional grid from a generated global parent.
 - `TorusGridSpec` describes planar doubly periodic triangular torus grids.
+  `icon_periodicity=True` carries the y shear in the vertex identification
+  instead of in the metric, so crossing the y boundary does not shift x and all
+  coordinates fit inside `[0, domain_length) x [0, domain_height)`. Consumers
+  that apply a per-axis minimum image, such as ICON and icon4py, need this.
+  It requires an even `ny`, since the identification shifts by `ny / 2` columns.
 - `ChannelGridSpec` describes a planar triangular channel with open boundaries
   in one direction and periodic boundaries in the other.
 - `ParallelogramGridSpec` describes a skewed planar triangular parallelogram.
