@@ -133,6 +133,9 @@ The default `full` profile contains 88 fields, including the established
 `reduced` contains the 46-field union required by the standard ICON and
 icon4py global-grid readers. Dedicated
 `icon` and `icon4py` profiles and exact custom field lists are also available.
+The `icon4py` profile targets spherical grids; use `fields="icon4py_torus"`
+for a torus to include the nine Cartesian coordinate fields its reader needs.
+This 35-field profile is specific to icon4py; use `full` for general exchange.
 Place large outputs and checkpoint directories on disk-backed storage. Each
 checkpoint manifest atomically selects a complete array snapshot, so an
 interrupted overwrite leaves the preceding completed checkpoint resumable. The
@@ -164,6 +167,9 @@ field-profile storage sizes.
 
 ## Documentation
 
+- [In-memory consumer contract](https://ofuhrer.github.io/icon-grid-generator/api/#in-memory-consumer-contract)
+  documents supported array keys, layouts, dtypes, units, and indexing for
+  consumers that use an `IconGrid` directly without a NetCDF round-trip.
 - [Documentation home](https://ofuhrer.github.io/icon-grid-generator/)
 - [API and usage](https://ofuhrer.github.io/icon-grid-generator/api/)
 - [Examples](https://ofuhrer.github.io/icon-grid-generator/examples/)

@@ -15,8 +15,8 @@ grids without depending on ICON model runtimes or stencil frameworks.
 - One chunked, atomic file-oriented NetCDF generation API for every grid family,
   with resumable disk checkpoints for large global grids and limited-area
   construction parents.
-- `full`, `reduced`, `icon`, and `icon4py` NetCDF field profiles plus exact
-  custom field selection.
+- `full`, `reduced`, `icon`, `icon4py`, and `icon4py_torus` NetCDF field profiles
+  plus exact custom field selection.
 - In-memory geometry, topology, connectivity, metric, and refinement arrays for
   plotting, diagnostics, and downstream conversion.
 

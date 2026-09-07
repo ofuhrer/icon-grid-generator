@@ -59,13 +59,25 @@ def assert_netcdf_variables_equal(reference_path, actual_path):
 def test_netcdf_field_profiles_have_audited_contract_sizes():
     profiles = _netcdf.ICON_NETCDF_FIELD_PROFILES
 
-    assert set(profiles) == {"full", "reduced", "icon", "icon4py"}
+    assert set(profiles) == {"full", "reduced", "icon", "icon4py", "icon4py_torus"}
     assert len(_netcdf.ICON_NETCDF_FIELD_NAMES) == 88
     assert len(profiles["full"]) == 88
     assert len(profiles["reduced"]) == 46
     assert len(profiles["icon"]) == 38
     assert len(profiles["icon4py"]) == 26
+    assert len(profiles["icon4py_torus"]) == 35
     assert profiles["reduced"] == profiles["icon"] | profiles["icon4py"]
+    positions = {
+        f"{prefix}_{axis}{suffix}"
+        for prefix, suffix in (
+            ("cartesian", "_vertices"),
+            ("cell_circumcenter_cartesian", ""),
+            ("edge_middle_cartesian", ""),
+        )
+        for axis in "xyz"
+    }
+    assert profiles["icon4py_torus"] == profiles["icon4py"] | positions
+    assert positions.isdisjoint(profiles["reduced"])
 
 
 def test_netcdf_schema_definition_matches_chunked_field_assembly(tmp_path):
@@ -85,7 +97,9 @@ def test_netcdf_schema_definition_matches_chunked_field_assembly(tmp_path):
             assert expected_attrs.items() <= actual_attrs.items()
 
 
-@pytest.mark.parametrize("profile", ["full", "reduced", "icon", "icon4py"])
+@pytest.mark.parametrize(
+    "profile", ["full", "reduced", "icon", "icon4py", "icon4py_torus"]
+)
 def test_in_memory_netcdf_field_profile_writes_exact_contract(profile, tmp_path):
     netcdf4 = pytest.importorskip("netCDF4")
     output = generate_grid("R01B00").to_netcdf(
@@ -107,6 +121,81 @@ def test_in_memory_netcdf_field_profile_writes_exact_contract(profile, tmp_path)
                 assert set(variable.getncattr("coordinates").split()) <= set(
                     dataset.variables
                 )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        TorusGridSpec(nx=4, ny=4, edge_length=1_000.0),
+        StretchedTorusGridSpec(nx=4, ny=4, edge_length=1_000.0, stretch_x=2.0),
+    ],
+    ids=["regular", "stretched"],
+)
+def test_icon4py_torus_profile_supplies_reader_arrays(spec, tmp_path):
+    # Input contract of C2SM/icon4py GridManager at 4a064f23c2797ade775ed12b8559bf991b0f83af.
+    # Exercise reader conversions here without requiring GT4Py or MPI.
+    netcdf4 = pytest.importorskip("netCDF4")
+    grid = generate_grid(spec)
+    in_memory_path = grid.to_netcdf(tmp_path / "in-memory.nc", fields="icon4py_torus")
+    direct_path = generate_grid_to_netcdf(
+        spec, tmp_path / "direct.nc", fields="icon4py_torus", chunk_size=7
+    )
+    assert_netcdf_variables_equal(in_memory_path, direct_path)
+
+    coordinate_arrays = {
+        "clon": np.radians(grid.lon), "clat": np.radians(grid.lat),
+        "elon": np.radians(grid.edge_lon), "elat": np.radians(grid.edge_lat),
+        "vlon": np.radians(grid.vertex_lon), "vlat": np.radians(grid.vertex_lat),
+    }
+    for prefix, suffix, xyz in (
+        ("cartesian", "_vertices", grid.vertices),
+        ("cell_circumcenter_cartesian", "", grid.cell_center_xyz),
+        ("edge_middle_cartesian", "", grid.edge_center_xyz),
+    ):
+        coordinate_arrays.update(
+            {f"{prefix}_{axis}{suffix}": xyz[:, component]
+             for component, axis in enumerate("xyz")}
+        )
+    geometry_names = {
+        "cell_area", "dual_area", "edge_length", "dual_edge_length",
+        "edge_cell_distance", "edge_vert_distance", "orientation_of_normal",
+        "edge_system_orientation", "edge_orientation",
+    }
+    connectivity_aliases = {
+        "edge_of_cell": "c2e", "vertex_of_cell": "c2v",
+        "neighbor_cell_index": "c2e2c", "adjacent_cell_of_edge": "e2c",
+        "edge_vertices": "e2v", "cells_of_vertex": "v2c",
+        "edges_of_vertex": "v2e", "vertices_of_vertex": "v2e2v",
+    }
+    refinement_names = {"refin_c_ctrl", "refin_e_ctrl", "refin_v_ctrl"}
+    expected_fields = (
+        set(coordinate_arrays) | set(connectivity_aliases) | geometry_names | refinement_names
+    )
+    with netcdf4.Dataset(direct_path) as dataset:
+        assert set(dataset.variables) == expected_fields
+        for name, expected in coordinate_arrays.items():
+            np.testing.assert_array_equal(dataset[name][:], expected)
+        for name, alias in connectivity_aliases.items():
+            encoded = np.asarray(dataset[name][:]).T
+            # GridFile preserves -1 and subtracts one from other file indices.
+            decoded = np.where(encoded == -1, encoded, encoded - 1)
+            np.testing.assert_array_equal(decoded, grid.neighbor_tables[alias])
+            assert decoded.dtype == np.int32
+        for name in geometry_names:
+            values = np.asarray(dataset[name][:])
+            np.testing.assert_array_equal(values.T, grid.geometry[name])
+        for name in refinement_names:
+            np.testing.assert_array_equal(dataset[name][:], grid.refinement[name])
+        for name in (
+            "uuidOfHGrid", "grid_geometry", "grid_root", "grid_level",
+            "sphere_radius", "domain_length", "domain_height",
+        ):
+            assert dataset.getncattr(name) == grid.metadata[name]
+
+    # A custom field list stays exact even on a torus; no inferred consumer fields.
+    custom = generate_grid_to_netcdf(spec, tmp_path / "custom.nc", fields=["clon"])
+    with netcdf4.Dataset(custom) as dataset:
+        assert list(dataset.variables) == ["clon"]
 
 
 def test_netcdf_explicit_field_collection_is_validated_and_schema_ordered(tmp_path):
@@ -519,9 +608,10 @@ def test_non_global_chunked_writer_does_not_publish_incomplete_output(
         "reduced",
         "icon",
         "icon4py",
+        "icon4py_torus",
         ["clon", "vertex_of_cell", "edge_length"],
     ],
-    ids=["reduced", "icon", "icon4py", "custom"],
+    ids=["reduced", "icon", "icon4py", "icon4py_torus", "custom"],
 )
 def test_streamed_netcdf_field_selection_matches_in_memory_export(
     fields,

@@ -871,6 +871,18 @@ class IconGridOptions:
 class IconGrid:
     """ICON grid geometry, topology, metrics, and export support.
 
+    ``connectivity`` (ICON variable names) and ``neighbor_tables`` (short
+    aliases) expose entity-major int32 indices, zero-based with -1 padding.
+    ``geometry``, ``refinement``, and ``metadata`` expose the supported fields
+    listed in ``docs/api.md`` under "In-memory consumer contract". Refinement
+    controls are codes; parent provenance retains ICON's one-based conventions.
+    Spherical Cartesian positions use ``options.radius``; planar positions use
+    spec length units. Angular coordinate arrays are in degrees.
+
+    ``icon_connectivity`` is raw implementation storage with mixed index bases
+    and orientation arrays. It is retained for compatibility; consumers should
+    use ``connectivity``, ``neighbor_tables``, and ``geometry`` instead.
+
     The dataclass is frozen but its NumPy arrays remain mutable. Callers should
     treat completed grids as immutable values; :meth:`to_dict` returns existing
     arrays rather than defensive copies.
@@ -1047,10 +1059,11 @@ def generate_grid_to_netcdf(
     grids and the global construction parents of limited-area grids additionally
     use compact staged generation and resumable disk checkpoints.
 
-    ``fields`` accepts the profiles ``"full"``, ``"reduced"``, ``"icon"``, and
-    ``"icon4py"`` or an exact iterable of established field names. Grid options
-    may be supplied through ``options`` or as direct keyword overrides, with
-    direct overrides taking precedence. ``chunk_size`` bounds file-oriented
+    ``fields`` accepts the profiles ``"full"``, ``"reduced"``, ``"icon"``,
+    ``"icon4py"``, and ``"icon4py_torus"``, or an exact iterable of established
+    field names. Grid options may be supplied through ``options`` or as direct
+    keyword overrides, with direct overrides taking precedence. ``chunk_size``
+    bounds file-oriented
     selection and serialization work. ``work_dir`` and ``resume`` control any
     multilevel checkpoint stages needed by the requested grid family.
     """

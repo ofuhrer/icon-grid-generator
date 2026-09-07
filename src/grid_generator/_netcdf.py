@@ -138,6 +138,22 @@ _ICON4PY_FIELDS = frozenset(
         "refin_v_ctrl",
     }
 )
+# Torus GridManager reads physical Cartesian positions as well as angles.
+# Keep this separate: the spherical profiles deliberately omit the Cartesian
+# bundle, and reduced must retain ICON's coordinate-reconstruction fallback.
+_ICON4PY_TORUS_FIELDS = _ICON4PY_FIELDS | frozenset(
+    {
+        "cartesian_x_vertices",
+        "cartesian_y_vertices",
+        "cartesian_z_vertices",
+        "cell_circumcenter_cartesian_x",
+        "cell_circumcenter_cartesian_y",
+        "cell_circumcenter_cartesian_z",
+        "edge_middle_cartesian_x",
+        "edge_middle_cartesian_y",
+        "edge_middle_cartesian_z",
+    }
+)
 _ICON_FIELDS = frozenset(
     {
         "lon_cell_centre",
@@ -185,6 +201,7 @@ ICON_NETCDF_FIELD_PROFILES = {
     "reduced": _ICON_FIELDS | _ICON4PY_FIELDS,
     "icon": _ICON_FIELDS,
     "icon4py": _ICON4PY_FIELDS,
+    "icon4py_torus": _ICON4PY_TORUS_FIELDS,
 }
 
 

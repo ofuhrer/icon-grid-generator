@@ -121,6 +121,32 @@ the difference is whether the caller already owns an in-memory `IconGrid`.
 | `"reduced"` | 46 | Union required by standard ICON and icon4py global-grid readers | 485 GiB |
 | `"icon"` | 38 | Standard ICON triangular-grid importer | 410 GiB |
 | `"icon4py"` | 26 | icon4py spherical `GridManager` | 337.5 GiB |
+| `"icon4py_torus"` | 35 | icon4py torus `GridManager`, including Cartesian positions | Not a spherical storage target |
+
+For icon4py torus input, select `"icon4py_torus"` or `"full"`:
+
+```python
+from grid_generator import TorusGridSpec, generate_grid_to_netcdf
+
+generate_grid_to_netcdf(
+    TorusGridSpec(nx=4, ny=4, edge_length=1_000.0),
+    "icon4py_torus.nc",
+    fields="icon4py_torus",
+)
+```
+
+`"icon4py_torus"` adds `cartesian_{x,y,z}_vertices`,
+`cell_circumcenter_cartesian_{x,y,z}`, and `edge_middle_cartesian_{x,y,z}`
+to the 26-field spherical profile. These positions retain the planar spec's
+physical length units. The profile covers the torus reader's input fields; it
+does not certify every torus variant for every model operator.
+
+All named profiles select fixed field sets, independent of grid family. In
+particular, `"icon4py"` and `"reduced"` do not contain the Cartesian positions
+required by icon4py's torus reader. The separate torus profile preserves their
+spherical storage sizes and the `reduced = icon ∪ icon4py` field-set contract.
+It is specific to icon4py and does not include the full Cartesian bundle used
+by ICON; choose `"full"` for exchange with other consumers.
 
 The full profile includes the three established compatibility fields
 `quadrilateral_area`, `vlon_vertices`, and `vlat_vertices`; the first is an
@@ -564,9 +590,140 @@ meshes unless the selected model path explicitly supports them.
 - `lon`, `lat`, `vertex_lon`, `vertex_lat`, `edge_lon`, and `edge_lat`:
   geographic or projected coordinates.
 - `geometry`: metric fields such as cell area and edge length.
+- `connectivity` and `neighbor_tables`: equivalent public connectivity tables
+  using ICON variable names and short aliases, respectively.
 - `refinement`: ICON refinement and parent-index fields.
 - `metadata`: scalar grid attributes used for export and provenance.
 - `to_dict()`, `to_xarray()`, and `to_netcdf(path)`: conversion helpers.
+
+### In-memory consumer contract
+
+The entries listed below in `connectivity`, `neighbor_tables`, `geometry`,
+`refinement`, and `metadata` are supported public API for completed grids
+returned by generation, cutting, and geometry transforms. Their documented
+meaning, layout, dtype, and units are compatibility contracts. The dictionaries
+may gain additional keys; consumers should select the entries they need rather
+than require an exact dictionary key set.
+
+Let `C = grid.dims["cell"]`, `E = grid.dims["edge"]`, and
+`V = grid.dims["vertex"]`. Entity arrays are entity-major: the first axis identifies
+the cell, edge, or vertex, and the second axis, where present, identifies a
+local neighbor or Cartesian component. No particular memory contiguity or
+ownership is guaranteed. Treat completed arrays as immutable; copy before
+modifying them, including when passing them to a consumer that writes in place.
+
+#### Connectivity
+
+Every table below has NumPy dtype `int32`. Valid indices are zero-based;
+`-1` marks an absent neighbor or unused slot. Padding occurs both at open
+boundaries and at the five-neighbor vertices of closed spherical grids.
+
+| `connectivity` key | `neighbor_tables` key | Shape | Indexed entity |
+| --- | --- | --- | --- |
+| `edge_of_cell` | `c2e` | `(C, 3)` | Edge |
+| `vertex_of_cell` | `c2v` | `(C, 3)` | Vertex |
+| `neighbor_cell_index` | `c2e2c` | `(C, 3)` | Cell |
+| `adjacent_cell_of_edge` | `e2c` | `(E, 2)` | Cell |
+| `edge_vertices` | `e2v` | `(E, 2)` | Vertex |
+| `cells_of_vertex` | `v2c` | `(V, 6)` | Cell |
+| `edges_of_vertex` | `v2e` | `(V, 6)` | Edge |
+| `vertices_of_vertex` | `v2e2v` | `(V, 6)` | Vertex |
+
+The two spellings have equal values; object identity and shared storage are
+not part of the contract. `cells`, `edges`, `cell_edges`, and `edge_cells`
+correspond to `c2v`, `e2v`, `c2e`, and `e2c`, respectively. Local slots retain
+their generated ordering: for example, `c2e2c[:, j]` is the neighbor across
+`c2e[:, j]`. Do not reorder a connectivity independently of its associated
+orientation or distance arrays. Mask `-1` entries before using a table to index
+another array, since NumPy otherwise interprets `-1` as the last element.
+
+`icon_connectivity` is raw implementation storage, retained under its existing
+name for compatibility. It mixes zero-based `c2e`/`c2c` with one-based,
+zero-padded `v2c`/`v2e`/`v2v`, and also contains orientation arrays. Use the
+public tables above and `geometry` for consumer code.
+
+#### Geometry and coordinates
+
+| `geometry` key | Shape | NumPy dtype | Quantity |
+| --- | --- | --- | --- |
+| `cell_area` | `(C,)` | `float64` | Area |
+| `dual_area` | `(V,)` | `float64` | Area |
+| `edgequad_area` | `(E,)` | `float64` | Area |
+| `edge_length`, `dual_edge_length` | `(E,)` | `float64` | Length |
+| `edge_cell_distance`, `edge_vert_distance` | `(E, 2)` | `float64` | Length |
+| `orientation_of_normal` | `(C, 3)` | `int32` | Signed orientation |
+| `edge_system_orientation` | `(E,)` | `int32` | Signed orientation |
+| `edge_orientation` | `(V, 6)` | `int32` | Signed orientation; zero in unused slots |
+| `edge_primal_normal_cartesian`, `edge_dual_normal_cartesian` | `(E, 3)` | `float64` | Dimensionless vector components |
+| `zonal_normal_primal_edge`, `meridional_normal_primal_edge`, `zonal_normal_dual_edge`, `meridional_normal_dual_edge` | `(E,)` | `float64` | Dimensionless components |
+
+Spherical lengths and areas use metres and square metres from `sphere_radius`.
+Planar lengths and areas use the spec's length units and their squares; supply
+metres when using consumers that expect metres. The in-memory `edgequad_area`
+is a physical area. Its spherical NetCDF normalization by `sphere_radius**2`
+is deliberate and does not apply to the in-memory or xarray value.
+
+`vertices`, `cell_center_xyz`, and `edge_center_xyz` are `float64` arrays of
+shape `(V, 3)`, `(C, 3)`, and `(E, 3)`, with x/y/z components. Spherical
+positions lie on `options.radius`, which defaults to 1; they are not always
+unit vectors. Planar positions use spec length units. The six one-dimensional
+angular arrays (`lon`/`lat`, `edge_lon`/`edge_lat`, and
+`vertex_lon`/`vertex_lat`) are `float64` with shapes `(C,)`, `(E,)`, and `(V,)`,
+respectively. They contain degrees, with the planar visualization semantics
+described under [Coordinates, Units, and Indexing](#coordinates-units-and-indexing).
+Consumers reproducing NetCDF coordinates must convert angles to radians and
+normalize spherical Cartesian positions; planar positions are not normalized.
+
+#### Refinement and metadata
+
+The following `refinement` arrays have dtype `int32` and retain their ICON
+conventions in memory; they are not zero-based neighbor tables:
+
+| Keys | Shapes | Meaning |
+| --- | --- | --- |
+| `refin_c_ctrl`, `refin_e_ctrl`, `refin_v_ctrl` | `(C,)`, `(E,)`, `(V,)` | Refinement/boundary control codes, not indices |
+| `parent_cell_index`, `parent_edge_index`, `parent_vertex_index` | `(C,)`, `(E,)`, `(V,)` | Parent provenance; one-based magnitudes, zero for no parent |
+| `parent_cell_type`, `edge_parent_type` | `(C,)`, `(E,)` | ICON parent-type codes |
+| `start_idx_c`, `end_idx_c` | `(1, 14)` | ICON cell interval tables |
+| `start_idx_e`, `end_idx_e` | `(1, 24)` | ICON edge interval tables |
+| `start_idx_v`, `end_idx_v` | `(1, 13)` | ICON vertex interval tables |
+
+In bisection provenance, a positive `parent_vertex_index` identifies a parent
+vertex and a negative value identifies a parent edge by its one-based absolute
+value. Do not interpret all negative provenance as missing. Parent references
+address the source grid, not necessarily the returned compact regional mesh.
+Interval tables retain ICON's one-based inclusive bounds and empty-interval
+encoding; consumers needing local decomposition bounds must derive those on
+their side.
+
+`metadata` always provides string UUIDs `uuidOfHGrid` and `uuidOfParHGrid`,
+integer `grid_geometry`, `grid_root`, and `grid_level`, and numeric
+`sphere_radius`. A grid without a parent uses the all-zero parent UUID. Planar
+root and level values are zero; they are not spherical subdivision settings.
+Planar grids also provide `domain_length` and `domain_height` in spec length
+units. `open_boundary=1` marks limited-area and cut grids as described in the
+geometry metadata table above; it is not a universal key for every open planar
+family. Other metadata may describe the family, provenance, or diagnostics.
+
+For example, a consumer can obtain its own arrays without file I/O:
+
+```python
+import numpy as np
+from grid_generator import TorusGridSpec, generate_grid
+
+generated = generate_grid(TorusGridSpec(nx=4, ny=4, edge_length=1_000.0))
+cell_edges = generated.neighbor_tables["c2e"].copy()  # int32, (32, 3)
+cell_area = generated.geometry["cell_area"].copy()  # float64, m²
+cell_lon_radians = np.radians(generated.lon)
+cell_xyz = generated.cell_center_xyz.copy()  # (32, 3), metres for this spec
+```
+
+Consumer-specific allocation, dtype conversion, domain decomposition, halo
+construction, and derived neighbor tables remain the consumer's responsibility.
+These arrays do not by themselves supply an in-memory input API to icon4py's
+file-oriented `GridManager`.
+
+### Conversion and identity
 
 `to_xarray()` includes topology, metric, connectivity, refinement, provenance,
 metadata, and unit annotations. Its connectivity indices retain the in-memory

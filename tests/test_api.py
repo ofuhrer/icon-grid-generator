@@ -78,6 +78,118 @@ def test_public_package_exports_only_supported_grid_api():
     assert grid_generator_package.Region is Region
 
 
+@pytest.mark.parametrize(
+    "spec, geometry_code",
+    [
+        pytest.param("R1B1", 1, id="sphere"),
+        pytest.param(TorusGridSpec(4, 4, 1_000.0), 2, id="torus"),
+        pytest.param(
+            TorusGridSpec(4, 3, 1_000.0, periodic_layout="skew"), 2, id="skew-torus"
+        ),
+        pytest.param(ChannelGridSpec(4, 4, 1_000.0), 3, id="channel"),
+        pytest.param(ParallelogramGridSpec(4, 4, 1_000.0), 4, id="parallelogram"),
+        pytest.param(
+            StretchedTorusGridSpec(4, 4, 1_000.0, stretch_x=2.0), 2, id="stretched"
+        ),
+        pytest.param(RaggedOrthogonalGridSpec(4, 4, 1_000.0, 900.0), 4, id="ragged"),
+        pytest.param(
+            LimitedAreaGridSpec(
+                parent="R2B1",
+                region=Region.circle(lon=0.0, lat=0.0, radius_degrees=60.0),
+                local_optimization_iterations=0,
+            ),
+            1,
+            id="limited-area",
+        ),
+    ],
+)
+def test_documented_in_memory_consumer_contract(spec, geometry_code):
+    grid = generate_grid(spec, radius=2.0, optimize_global=False)
+    c, e, v = (grid.dims[entity] for entity in ("cell", "edge", "vertex"))
+    tables = {
+        "edge_of_cell": ("c2e", (c, 3), e),
+        "vertex_of_cell": ("c2v", (c, 3), v),
+        "neighbor_cell_index": ("c2e2c", (c, 3), c),
+        "adjacent_cell_of_edge": ("e2c", (e, 2), c),
+        "edge_vertices": ("e2v", (e, 2), v),
+        "cells_of_vertex": ("v2c", (v, 6), c),
+        "edges_of_vertex": ("v2e", (v, 6), e),
+        "vertices_of_vertex": ("v2e2v", (v, 6), v),
+    }
+    for name, (alias, shape, bound) in tables.items():
+        for values in (grid.connectivity[name], grid.neighbor_tables[alias]):
+            assert values.shape == shape
+            assert values.dtype == np.int32
+            assert np.all((values >= -1) & (values < bound))
+        np.testing.assert_array_equal(grid.connectivity[name], grid.neighbor_tables[alias])
+
+    geometry_shapes = {
+        "cell_area": (c,), "dual_area": (v,), "edgequad_area": (e,),
+        "edge_length": (e,), "dual_edge_length": (e,),
+        "edge_cell_distance": (e, 2), "edge_vert_distance": (e, 2),
+        "orientation_of_normal": (c, 3), "edge_system_orientation": (e,),
+        "edge_orientation": (v, 6),
+        "edge_primal_normal_cartesian": (e, 3),
+        "edge_dual_normal_cartesian": (e, 3),
+        "zonal_normal_primal_edge": (e,), "meridional_normal_primal_edge": (e,),
+        "zonal_normal_dual_edge": (e,), "meridional_normal_dual_edge": (e,),
+    }
+    orientations = {"orientation_of_normal", "edge_system_orientation", "edge_orientation"}
+    for name, shape in geometry_shapes.items():
+        values = grid.geometry[name]
+        assert values.shape == shape
+        assert values.dtype == (np.int32 if name in orientations else np.float64)
+        assert np.isfinite(values).all()
+    np.testing.assert_array_equal(
+        grid.geometry["edge_orientation"][grid.neighbor_tables["v2e"] == -1], 0
+    )
+
+    for xyz_name, lon_name, lat_name, count in (
+        ("vertices", "vertex_lon", "vertex_lat", v),
+        ("cell_center_xyz", "lon", "lat", c),
+        ("edge_center_xyz", "edge_lon", "edge_lat", e),
+    ):
+        xyz = getattr(grid, xyz_name)
+        assert xyz.shape == (count, 3)
+        assert xyz.dtype == np.float64
+        for name in (lon_name, lat_name):
+            assert getattr(grid, name).shape == (count,)
+            assert getattr(grid, name).dtype == np.float64
+        if geometry_code == 1:
+            np.testing.assert_allclose(np.linalg.norm(xyz, axis=1), 2.0)
+            assert_lon_lat_match_xyz(getattr(grid, lon_name), getattr(grid, lat_name), xyz)
+
+    for suffix, count, width in (("c", c, 14), ("e", e, 24), ("v", v, 13)):
+        controls = grid.refinement[f"refin_{suffix}_ctrl"]
+        assert controls.shape == (count,)
+        assert controls.dtype == np.int32
+        for prefix in ("start", "end"):
+            intervals = grid.refinement[f"{prefix}_idx_{suffix}"]
+            assert intervals.shape == (1, width)
+            assert intervals.dtype == np.int32
+    for name, count in (
+        ("parent_cell_index", c), ("parent_edge_index", e), ("parent_vertex_index", v),
+        ("parent_cell_type", c), ("edge_parent_type", e),
+    ):
+        assert grid.refinement[name].shape == (count,)
+        assert grid.refinement[name].dtype == np.int32
+    if spec == "R1B1":
+        # Negative bisection provenance identifies parent edges, not missing data.
+        assert np.any(grid.refinement["parent_vertex_index"] < 0)
+        assert np.any(grid.neighbor_tables["v2e"] == -1)
+
+    for name in ("uuidOfHGrid", "uuidOfParHGrid"):
+        assert isinstance(grid.metadata[name], str)
+    for name in ("grid_geometry", "grid_root", "grid_level"):
+        assert isinstance(grid.metadata[name], (int, np.integer))
+    assert grid.metadata["grid_geometry"] == geometry_code
+    assert grid.metadata["sphere_radius"] == grid.options.sphere_radius
+    if geometry_code != 1:
+        assert grid.metadata["grid_root"] == grid.metadata["grid_level"] == 0
+        assert grid.metadata["domain_length"] == spec.domain_length
+        assert grid.metadata["domain_height"] == spec.domain_height
+
+
 def test_parse_grid_spec_normalizes_supported_names_and_expected_counts():
     assert parse_grid_spec("R01B01").name == "R01B01"
     assert parse_grid_spec("R1B1").name == "R01B01"

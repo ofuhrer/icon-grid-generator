@@ -40,6 +40,13 @@ construction overhead.
   grids use `2`, `3`, and `4`. The independent `open_boundary` flag selects
   strict regional connectivity and boundary validation.
 - Metadata and grid UUIDs are stable for unchanged canonical inputs.
+- The supported in-memory payload keys, layouts, dtypes, and units are defined
+  in the [consumer contract](api.md#in-memory-consumer-contract). Public
+  connectivity dictionaries provide normalized indices; `icon_connectivity`
+  retains its mixed internal conventions for compatibility.
+- `icon4py_torus` adds nine Cartesian position fields to the fixed spherical
+  `icon4py` profile. It does not alter the `reduced` union or introduce a
+  partial Cartesian bundle into files intended for the standard ICON reader.
 
 ## Feature Boundaries
 

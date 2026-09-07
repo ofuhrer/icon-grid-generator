@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.9.0 - 2026-09-07
+
+- Declare the supported in-memory `IconGrid` consumer fields, layouts, dtypes,
+  units, and indexing, and distinguish raw `icon_connectivity` storage without
+  renaming the existing attribute.
+- Add the 35-field `icon4py_torus` NetCDF profile with the Cartesian coordinates
+  required by icon4py's torus reader. Existing `full`, `reduced`, `icon`, and
+  spherical `icon4py` profiles remain unchanged.
+
 ## 0.8.1 - 2026-08-12
 
 - Document installation with uv for package users and contributors.
